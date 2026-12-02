@@ -42,27 +42,22 @@ data class BlockedArtist(
  *
  * ## Two layers, one switch
  *
- * [State.enabled] governs the community blocklist ([setDataset]). The
- * listener's own blocks ([setUserBlocked]) always apply, even while the
- * community list is switched off: pressing "Block this artist" is an explicit
- * instruction, not a preference that needs another switch. With the community
- * list off and no personal blocks, every method here returns its input
- * unchanged, so a listener who never touches the feature sees no difference at
- * all.
+ * [State.enabled] governs the SoundProof community database ([setDataset]).
+ * The listener's own blocks ([setUserBlocked]) always apply, even while
+ * SoundProof is switched off: pressing "Block this artist" is an explicit
+ * instruction, not a preference that needs another switch. With SoundProof off
+ * and no personal blocks, every method here returns its input unchanged, so a
+ * listener who never touches the feature sees no difference at all.
  *
  * ## Matching
  *
- * YouTube rows carry a display name and, sometimes, a channel id. The
- * community list is almost entirely `@handle` lines, so handles are folded to
- * the same form as display names: case, accents, and the separators YouTube
- * allows in handles (`_`, `.`, `-`) are ignored, and a second, punctuation-free
- * form catches `@tylerthecreator` against "Tyler, The Creator". Matching is
- * exact on those folded forms, never a substring: a block for `Suno` must not
- * take `Sunofficial` with it.
- *
- * Channel ids match exactly, and are the only match used for a personal block
- * that has one — the name beside it is for the management list, not a licence
- * to hide every artist who shares it.
+ * Personal blocks match by channel id when they have one, and otherwise by a
+ * folded name. SoundProof only publishes names, so its entries match on the
+ * SoundProof id: the lowercased name with spaces replaced by dashes, after
+ * removing YouTube's " - Topic" suffix. That comparison is exact, never a
+ * substring: a block for `Suno` must not take `Sunofficial` with it. A credit
+ * line is looked up whole first, then split, so one AI collaborator is enough
+ * to hide a track.
  */
 object AiMusicFilter {
 
@@ -70,15 +65,17 @@ object AiMusicFilter {
      * What the settings screen and Home's reloader watch.
      *
      * [revision] changes whenever the effective filter changes — the switch,
-     * the community list, or the personal blocklist — so a collector can reload
-     * the surfaces that were built under the old rules without having to
-     * compare the sets themselves.
+     * the SoundProof database, the thresholds or the personal blocklist — so a
+     * collector can reload the surfaces that were built under the old rules
+     * without having to compare the sets themselves.
      */
     data class State(
         val enabled: Boolean = false,
         val userBlocked: List<BlockedArtist> = emptyList(),
         val datasetSize: Int = 0,
         val datasetUpdated: String? = null,
+        val minimumVotes: Int = SoundProofPolicy.DEFAULT_MINIMUM_VOTES,
+        val minimumAiPercent: Int = SoundProofPolicy.DEFAULT_MINIMUM_AI_PERCENT,
         val revision: Long = 0,
     ) {
         /** Whether any rule at all can hide something right now. */
@@ -89,14 +86,11 @@ object AiMusicFilter {
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
 
-    /** Folded names from the downloaded community list. */
-    @Volatile private var datasetNames: Set<String> = emptySet()
+    /** The parsed SoundProof database, or null before a dump is installed. */
+    @Volatile private var directory: SoundProofDirectory? = null
 
-    /** Punctuation-free forms of [datasetNames], for handles written without separators. */
-    @Volatile private var datasetCompactNames: Set<String> = emptySet()
-
-    /** Channel ids from the downloaded community list. */
-    @Volatile private var datasetChannels: Set<String> = emptySet()
+    /** The thresholds the community layer is currently using. */
+    @Volatile private var policy = SoundProofPolicy()
 
     /** Folded names the listener blocked themselves. */
     @Volatile private var userNameKeys: Set<String> = emptySet()
@@ -104,35 +98,41 @@ object AiMusicFilter {
     /** Channel ids the listener blocked themselves. */
     @Volatile private var userChannelIds: Set<String> = emptySet()
 
-    /** Switches the community list on or off. Personal blocks are unaffected. */
+    /** Switches the SoundProof database on or off. Personal blocks are unaffected. */
     fun setEnabled(enabled: Boolean) {
         if (_state.value.enabled == enabled) return
         _state.update { it.copy(enabled = enabled, revision = it.revision + 1) }
     }
 
     /**
-     * Installs a parsed community list.
+     * Installs a parsed SoundProof database.
      *
-     * [handles] are already folded by [AiMusicBlocklistFormat]; [channelIds]
-     * are YouTube channel ids. [size] is what the settings screen reports and
-     * defaults to the number of entries actually usable.
+     * [size] is what the settings screen reports and defaults to the number of
+     * usable entries in [directory].
      */
     fun setDataset(
-        handles: Set<String>,
-        channelIds: Set<String>,
+        directory: SoundProofDirectory?,
         updated: String? = null,
-        size: Int = handles.size + channelIds.size,
+        size: Int = directory?.size ?: 0,
     ) {
-        val compact = handles.mapTo(HashSet(handles.size)) { compactKey(it) }
-        synchronized(this) {
-            datasetNames = handles
-            datasetCompactNames = compact
-            datasetChannels = channelIds
-        }
+        this.directory = directory
         _state.update {
             it.copy(
                 datasetSize = size,
                 datasetUpdated = updated,
+                revision = it.revision + 1,
+            )
+        }
+    }
+
+    /** Changes the vote floor and AI share used for SoundProof entries. */
+    fun setPolicy(newPolicy: SoundProofPolicy) {
+        if (policy == newPolicy) return
+        policy = newPolicy
+        _state.update {
+            it.copy(
+                minimumVotes = newPolicy.minimumVotes,
+                minimumAiPercent = newPolicy.minimumAiPercent,
                 revision = it.revision + 1,
             )
         }
@@ -186,8 +186,8 @@ object AiMusicFilter {
      * Whether [name] (and, when known, [channelId]) is blocked.
      *
      * A personal block with a channel id is decided by the id alone. Otherwise
-     * the name is folded and compared exactly; the community list additionally
-     * accepts its punctuation-free form, because its entries are handles.
+     * the name is folded and compared exactly. The SoundProof layer looks the
+     * name up as an artist, or as a whole credit that may contain one.
      */
     fun isBlockedArtist(name: String?, channelId: String? = null): Boolean {
         val id = channelId?.trim()?.takeIf(String::isNotEmpty)
@@ -195,9 +195,8 @@ object AiMusicFilter {
         val key = name?.let(::normalizedKey)
         if (key != null && key in userNameKeys) return true
         if (!_state.value.enabled) return false
-        if (id != null && id in datasetChannels) return true
-        if (key == null) return false
-        return key in datasetNames || compactKey(key) in datasetCompactNames
+        val database = directory ?: return false
+        return database.assess(name, policy).isAi
     }
 
     /** Whether this track is hidden. Local files are never touched. */
@@ -259,7 +258,7 @@ object AiMusicFilter {
     }
 
     /**
-     * The key both sides of a name comparison are folded to.
+     * The key both sides of a personal name comparison are folded to.
      *
      * A leading `@` is handle syntax, not part of a name; a `- Topic` suffix is
      * YouTube's own marker on an auto-generated artist channel; and the
@@ -274,10 +273,6 @@ object AiMusicFilter {
         return normalizedArtistName(text).takeIf { it.isNotEmpty() }
     }
 
-    /** The form that ignores punctuation entirely, for handles written as one word. */
-    private fun compactKey(normalized: String): String =
-        normalized.filter { it.isLetterOrDigit() }
-
     private fun identity(artist: BlockedArtist): String =
         artist.channelId?.trim()?.takeIf(String::isNotEmpty)?.let { "id:$it" }
             ?: "name:${normalizedKey(artist.name).orEmpty()}"
@@ -291,76 +286,5 @@ object AiMusicFilter {
     private val HANDLE_SEPARATORS = Regex("[._\\-]+")
 
     /** YouTube's suffix on an auto-generated artist channel, e.g. "Suno - Topic". */
-    private val TOPIC_SUFFIX = Regex("\\s*-\\s*topic$", RegexOption.IGNORE_CASE)
-}
-
-/**
- * The on-disk shape of the AiSList community blocklist.
- *
- * The file is one entry per line. Lines beginning with `!` are comments and
- * carry the list's own metadata — its last-modified date and declared count —
- * which the settings screen shows so a stale download is visible. An entry is
- * either a `@handle` or a `UC…` channel id; anything else is ignored rather
- * than guessed at.
- *
- * Handles are folded here, once, rather than on every comparison: the list is
- * tens of thousands of entries long and matching happens on every feed row.
- */
-object AiMusicBlocklistFormat {
-
-    data class Parsed(
-        /** Folded handle keys, ready for [AiMusicFilter.setDataset]. */
-        val handles: Set<String>,
-        val channelIds: Set<String>,
-        val updated: String? = null,
-        val declaredCount: Int? = null,
-    ) {
-        val size: Int get() = handles.size + channelIds.size
-    }
-
-    fun parse(text: String): Parsed {
-        val handles = LinkedHashSet<String>()
-        val channels = LinkedHashSet<String>()
-        var updated: String? = null
-        var declared: Int? = null
-        for (raw in text.lineSequence()) {
-            val line = raw.trim()
-            if (line.isEmpty()) continue
-            if (line.startsWith("!")) {
-                when {
-                    line.startsWith("! Last Modified:", ignoreCase = true) ->
-                        updated = line.substringAfter(':').trim().takeIf(String::isNotEmpty)
-                    line.startsWith("! Total Channels:", ignoreCase = true) ->
-                        declared = line.substringAfter(':').trim().toIntOrNull()
-                }
-                continue
-            }
-            when {
-                line.startsWith("UC") && line.length > 2 && line.all(::isChannelCharacter) ->
-                    channels += line
-                line.startsWith("@") -> foldedHandle(line)?.let(handles::add)
-            }
-        }
-        return Parsed(handles, channels, updated, declared)
-    }
-
-    /**
-     * A handle in the same form [AiMusicFilter] compares display names in.
-     *
-     * Kept here as well as in the filter so a caller can test a line without
-     * installing a whole list; the two must fold identically.
-     */
-    internal fun foldedHandle(raw: String): String? {
-        val text = raw.trim()
-            .removePrefix("@")
-            .replace(TOPIC_SUFFIX, "")
-            .replace(HANDLE_SEPARATORS, " ")
-        return normalizedArtistName(text).takeIf { it.isNotEmpty() }
-    }
-
-    private fun isChannelCharacter(char: Char): Boolean =
-        char.isLetterOrDigit() || char == '_' || char == '-'
-
-    private val HANDLE_SEPARATORS = Regex("[._\\-]+")
     private val TOPIC_SUFFIX = Regex("\\s*-\\s*topic$", RegexOption.IGNORE_CASE)
 }

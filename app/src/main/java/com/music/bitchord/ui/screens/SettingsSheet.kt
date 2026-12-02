@@ -155,8 +155,8 @@ import com.music.bitchord.ui.components.thumbnailBorder
 import com.music.bitchord.ui.performance.resolvePerformanceRefreshRate
 import com.music.bitchord.ui.performance.supportedPerformanceRefreshRates
 import com.music.bitchord.data.model.Account
-import com.music.bitchord.data.AiMusicBlocklist
 import com.music.bitchord.data.AiMusicFilter
+import com.music.bitchord.data.SoundProofBlocklist
 import com.music.bitchord.data.LocalMediaRepository
 import com.music.bitchord.data.NerdStats
 import com.music.bitchord.data.scrobbling.LastFM
@@ -310,8 +310,8 @@ fun SettingsScreen(
     val hideHomeMoods by AppSettings.hideHomeMoods.collectAsStateWithLifecycle()
     val aiMusicFilterEnabled by AppSettings.aiMusicFilterEnabled.collectAsStateWithLifecycle()
     val aiFilterState by AiMusicFilter.state.collectAsStateWithLifecycle()
-    val aiFilterRefreshing by AiMusicBlocklist.refreshingFlow.collectAsStateWithLifecycle()
-    val aiFilterError by AiMusicBlocklist.lastError.collectAsStateWithLifecycle()
+    val aiFilterRefreshing by SoundProofBlocklist.refreshingFlow.collectAsStateWithLifecycle()
+    val aiFilterError by SoundProofBlocklist.lastError.collectAsStateWithLifecycle()
     val smartVersionAlignment by AppSettings.smartVersionAlignment.collectAsStateWithLifecycle()
     val filterNonMusicAudio by AppSettings.filterNonMusicAudio.collectAsStateWithLifecycle()
     val localMusicFolderUri by AppSettings.localMusicFolderUri.collectAsStateWithLifecycle()
@@ -1034,7 +1034,7 @@ fun SettingsScreen(
 
         if (shows(SettingsCategory.CONTENT_PREFERENCES)) SearchableSettingsGroup(search, header = stringResource(R.string.content_preferences)) {
             val aiMusicFilterTitle = stringResource(R.string.ai_music_filter)
-            row(aiMusicFilterTitle, "ai", "artificial", "generated", "block", "filter", "recommendations", "home") {
+            row(aiMusicFilterTitle, "ai", "artificial", "generated", "block", "filter", "recommendations", "home", "soundproof") {
                 SettingsRow(
                     icon = SfIcons.AutoAwesome,
                     title = aiMusicFilterTitle,
@@ -1042,10 +1042,10 @@ fun SettingsScreen(
                     trailing = {
                         IosSwitch(
                             checked = aiMusicFilterEnabled,
-                            onCheckedChange = AiMusicBlocklist::setEnabled,
+                            onCheckedChange = SoundProofBlocklist::setEnabled,
                         )
                     },
-                    onClick = { AiMusicBlocklist.setEnabled(!aiMusicFilterEnabled) },
+                    onClick = { SoundProofBlocklist.setEnabled(!aiMusicFilterEnabled) },
                 )
             }
             val aiBlocklistTitle = stringResource(R.string.ai_blocklist)
@@ -1063,15 +1063,46 @@ fun SettingsScreen(
                     stringResource(R.string.ai_blocklist_updated, aiFilterState.datasetUpdated.orEmpty())
                 else -> stringResource(R.string.ai_blocklist_ready)
             }
-            row(aiBlocklistTitle, "aislist", "ai", "blocklist", "update", "refresh") {
+            row(aiBlocklistTitle, "soundproof", "ai", "blocklist", "update", "refresh") {
                 SettingsRow(
                     icon = SfIcons.FilterAlt,
                     title = aiBlocklistTitle,
                     subtitle = aiBlocklistSubtitle,
                     value = aiBlocklistValue,
                     enabled = !aiFilterRefreshing,
-                    onClick = { AiMusicBlocklist.refresh() },
+                    onClick = { SoundProofBlocklist.refresh() },
                 )
+            }
+            if (aiMusicFilterEnabled) {
+                val minVotesTitle = stringResource(R.string.ai_blocklist_min_votes)
+                row(minVotesTitle, "soundproof", "votes", "threshold", "minimum") {
+                    SliderRow(
+                        icon = SfIcons.Groups,
+                        title = minVotesTitle,
+                        subtitle = stringResource(R.string.ai_blocklist_min_votes_subtitle),
+                        value = stringResource(R.string.ai_blocklist_min_votes_value, aiFilterState.minimumVotes),
+                        sliderValue = aiFilterState.minimumVotes.toFloat(),
+                        onSliderValue = { AppSettings.setSoundProofMinimumVotes(it.roundToInt()) },
+                        valueRange = AppSettings.MIN_SOUNDPROOF_MINIMUM_VOTES.toFloat()..
+                            AppSettings.MAX_SOUNDPROOF_MINIMUM_VOTES.toFloat(),
+                        steps = AppSettings.MAX_SOUNDPROOF_MINIMUM_VOTES - AppSettings.MIN_SOUNDPROOF_MINIMUM_VOTES - 1,
+                    )
+                }
+                val minAiTitle = stringResource(R.string.ai_blocklist_min_ai)
+                row(minAiTitle, "soundproof", "ai", "share", "percent", "threshold") {
+                    SliderRow(
+                        icon = SfIcons.BarChart,
+                        title = minAiTitle,
+                        subtitle = stringResource(R.string.ai_blocklist_min_ai_subtitle),
+                        value = stringResource(R.string.ai_blocklist_min_ai_value, aiFilterState.minimumAiPercent),
+                        sliderValue = aiFilterState.minimumAiPercent.toFloat(),
+                        onSliderValue = { AppSettings.setSoundProofMinimumAiPercent(it.roundToInt()) },
+                        valueRange = AppSettings.MIN_SOUNDPROOF_MINIMUM_AI_PERCENT.toFloat()..
+                            AppSettings.MAX_SOUNDPROOF_MINIMUM_AI_PERCENT.toFloat(),
+                        steps = (AppSettings.MAX_SOUNDPROOF_MINIMUM_AI_PERCENT -
+                            AppSettings.MIN_SOUNDPROOF_MINIMUM_AI_PERCENT) / 5 - 1,
+                    )
+                }
             }
             val blockedArtistsTitle = stringResource(R.string.blocked_artists)
             row(blockedArtistsTitle, "blocked", "artists", "ai", "manage") {
@@ -2066,7 +2097,7 @@ fun SettingsScreen(
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                TextButton(onClick = { AiMusicBlocklist.unblockArtist(artist) }) {
+                                TextButton(onClick = { SoundProofBlocklist.unblockArtist(artist) }) {
                                     Text(stringResource(R.string.unblock))
                                 }
                             }

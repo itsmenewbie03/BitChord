@@ -514,11 +514,17 @@ object AppSettings {
     val preferMusicOnly = MutableStateFlow(false)
 
     /**
-     * Keeps AI-generated artists on the AiSList community blocklist out of the
+     * Keeps artists voted AI in the SoundProof community database out of the
      * surfaces the app chooses for the listener. Off by default; personal
      * blocks from "Block this artist" apply either way.
      */
     val aiMusicFilterEnabled = MutableStateFlow(false)
+
+    /** Community votes an artist needs before SoundProof can hide it. */
+    val soundProofMinimumVotes = MutableStateFlow(DEFAULT_SOUNDPROOF_MINIMUM_VOTES)
+
+    /** Share of AI votes an artist needs, as a percentage. */
+    val soundProofMinimumAiPercent = MutableStateFlow(DEFAULT_SOUNDPROOF_MINIMUM_AI_PERCENT)
 
     /** Home's Recents shelf. */
     val hideRecents = MutableStateFlow(false)
@@ -1132,6 +1138,11 @@ object AppSettings {
         dontRepeatSuggestions.value = prefs.getBoolean(KEY_DONT_REPEAT_SUGGESTIONS, false)
         preferMusicOnly.value = prefs.getBoolean(KEY_PREFER_MUSIC_ONLY, false)
         aiMusicFilterEnabled.value = prefs.getBoolean(KEY_AI_MUSIC_FILTER_ENABLED, false)
+        soundProofMinimumVotes.value = prefs.getInt(KEY_SOUNDPROOF_MINIMUM_VOTES, DEFAULT_SOUNDPROOF_MINIMUM_VOTES)
+            .coerceIn(MIN_SOUNDPROOF_MINIMUM_VOTES, MAX_SOUNDPROOF_MINIMUM_VOTES)
+        soundProofMinimumAiPercent.value =
+            prefs.getInt(KEY_SOUNDPROOF_MINIMUM_AI_PERCENT, DEFAULT_SOUNDPROOF_MINIMUM_AI_PERCENT)
+                .coerceIn(MIN_SOUNDPROOF_MINIMUM_AI_PERCENT, MAX_SOUNDPROOF_MINIMUM_AI_PERCENT)
         hideRecents.value = prefs.getBoolean(KEY_HIDE_RECENTS, false)
         hideHomeVideos.value = prefs.getBoolean(KEY_HIDE_HOME_VIDEOS, false)
         hideTopPicks.value = prefs.getBoolean(KEY_HIDE_TOP_PICKS, false)
@@ -1625,6 +1636,18 @@ object AppSettings {
     fun setAiMusicFilterEnabled(value: Boolean) {
         aiMusicFilterEnabled.value = value
         prefs.edit().putBoolean(KEY_AI_MUSIC_FILTER_ENABLED, value).apply()
+    }
+
+    fun setSoundProofMinimumVotes(value: Int) {
+        val clean = value.coerceIn(MIN_SOUNDPROOF_MINIMUM_VOTES, MAX_SOUNDPROOF_MINIMUM_VOTES)
+        soundProofMinimumVotes.value = clean
+        prefs.edit().putInt(KEY_SOUNDPROOF_MINIMUM_VOTES, clean).apply()
+    }
+
+    fun setSoundProofMinimumAiPercent(value: Int) {
+        val clean = value.coerceIn(MIN_SOUNDPROOF_MINIMUM_AI_PERCENT, MAX_SOUNDPROOF_MINIMUM_AI_PERCENT)
+        soundProofMinimumAiPercent.value = clean
+        prefs.edit().putInt(KEY_SOUNDPROOF_MINIMUM_AI_PERCENT, clean).apply()
     }
 
     fun setHideRecents(value: Boolean) {
@@ -2400,6 +2423,14 @@ object AppSettings {
     const val DEFAULT_CACHE_LIMIT_BYTES = 512L * 1024 * 1024
     const val MAX_CACHE_LIMIT_BYTES = 10L * 1024 * 1024 * 1024
 
+    /** SoundProof thresholds. One vote is allowed; the share defaults above a tie. */
+    const val DEFAULT_SOUNDPROOF_MINIMUM_VOTES = 1
+    const val MIN_SOUNDPROOF_MINIMUM_VOTES = 1
+    const val MAX_SOUNDPROOF_MINIMUM_VOTES = 10
+    const val DEFAULT_SOUNDPROOF_MINIMUM_AI_PERCENT = 60
+    const val MIN_SOUNDPROOF_MINIMUM_AI_PERCENT = 50
+    const val MAX_SOUNDPROOF_MINIMUM_AI_PERCENT = 100
+
     /** The cache limit with no ceiling: only free storage bounds it. */
     const val UNLIMITED_CACHE_LIMIT_BYTES = Long.MAX_VALUE
 
@@ -2477,6 +2508,8 @@ object AppSettings {
     private const val KEY_DONT_REPEAT_SUGGESTIONS = "dont_repeat_suggestions"
     private const val KEY_PREFER_MUSIC_ONLY = "prefer_music_only"
     private const val KEY_AI_MUSIC_FILTER_ENABLED = "ai_music_filter_enabled"
+    private const val KEY_SOUNDPROOF_MINIMUM_VOTES = "soundproof_minimum_votes"
+    private const val KEY_SOUNDPROOF_MINIMUM_AI_PERCENT = "soundproof_minimum_ai_percent"
     private const val KEY_HIDE_RECENTS = "hide_recents"
     private const val KEY_HIDE_HOME_VIDEOS = "hide_home_videos"
     private const val KEY_HIDE_TOP_PICKS = "hide_top_picks"
