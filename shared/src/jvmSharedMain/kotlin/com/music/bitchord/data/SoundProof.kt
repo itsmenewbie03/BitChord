@@ -11,7 +11,7 @@ import java.util.Locale
  * [SoundProof](https://github.com/NuclearBlox/SoundProof-extension) collects
  * community votes on whether a music artist is AI-generated and publishes the
  * whole database as a daily dump. This is the shape of one row of
- * `artists.json`; [votes] and the other fields the dump carries are ignored.
+ * `artists.json`; the dump's combined `votes` field and the rest are ignored.
  *
  * [verified] is SoundProof's "manually reviewed" mark, not a verdict by itself:
  * a verified row can be on either side of the vote (Taylor Swift is verified and
