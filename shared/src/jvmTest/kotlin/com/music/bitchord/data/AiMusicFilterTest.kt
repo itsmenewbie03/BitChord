@@ -68,6 +68,15 @@ class AiMusicFilterTest {
     }
 
     @Test
+    fun `a Topic channel matches the bare handle`() {
+        val parsed = AiMusicBlocklistFormat.parse("@HypeRaker\n")
+        AiMusicFilter.setDataset(parsed.handles, parsed.channelIds, null, parsed.size)
+        AiMusicFilter.setEnabled(true)
+
+        assertTrue(AiMusicFilter.blocks(song("HypeRaker - Topic")))
+    }
+
+    @Test
     fun `community handles match display names with separators folded`() {
         val parsed = AiMusicBlocklistFormat.parse(
             """
