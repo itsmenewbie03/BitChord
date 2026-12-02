@@ -145,7 +145,11 @@ android {
         }
         create("prod") {
             dimension = "env"
-            // Matches defaultConfig — this is the package already shipped/installed.
+            // Personal sideload: a separate package signed with this fork's
+            // key, so it installs next to the upstream release and updates
+            // itself without uninstalling either one.
+            applicationId = "com.music.bitchord.beta"
+            resValue("string", "app_name", "BitChord Beta")
         }
     }
 
