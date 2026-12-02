@@ -151,9 +151,10 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
             CoroutineScope(Dispatchers.IO).launch { Innertube.ensureSessionScope() }
         }
         AppSettings.init(this, authStore)
-        // After AppSettings: restores the listener's own artist blocks and the
-        // community-list switch, then reads the cached list off the main thread.
-        com.music.bitchord.data.AiMusicBlocklist.init(this)
+        // After AppSettings: restores the listener's own artist blocks, the
+        // SoundProof switch and its thresholds, then reads the cached database
+        // off the main thread.
+        com.music.bitchord.data.SoundProofBlocklist.init(this)
         // The durable scrobble queue: it has to be open before the first listen
         // can be accepted, and delivery starts from the flush below.
         ScrobbleRetry.install(this)

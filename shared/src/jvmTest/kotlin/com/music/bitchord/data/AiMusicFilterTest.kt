@@ -17,12 +17,26 @@ class AiMusicFilterTest {
     @BeforeTest
     fun reset() {
         AiMusicFilter.setEnabled(false)
-        AiMusicFilter.setDataset(emptySet(), emptySet(), null, 0)
+        AiMusicFilter.setDataset(null)
+        AiMusicFilter.setPolicy(SoundProofPolicy())
         AiMusicFilter.setUserBlocked(emptyList())
     }
 
     @AfterTest
     fun clear() = reset()
+
+    private fun artist(name: String, ai: Int = 0, human: Int = 0, verified: Boolean = false) =
+        SoundProofArtist(
+            id = SoundProof.artistId(name)!!,
+            name = name,
+            aiVotes = ai,
+            humanVotes = human,
+            verified = verified,
+        )
+
+    private fun install(vararg artists: SoundProofArtist) {
+        AiMusicFilter.setDataset(SoundProofDirectory(artists.toList()))
+    }
 
     private fun song(
         artist: String,
@@ -59,56 +73,82 @@ class AiMusicFilterTest {
     }
 
     @Test
-    fun `a disabled community list does not filter even when installed`() {
-        val parsed = AiMusicBlocklistFormat.parse("@suno_ai")
-        AiMusicFilter.setDataset(parsed.handles, parsed.channelIds, null, parsed.size)
+    fun `a disabled SoundProof database does not filter even when installed`() {
+        install(artist("Suno AI", ai = 5))
         AiMusicFilter.setEnabled(false)
         val songs = listOf(song("Suno AI"))
         assertSame(songs, AiMusicFilter.filterSongs(songs))
     }
 
     @Test
-    fun `a Topic channel matches the bare handle`() {
-        val parsed = AiMusicBlocklistFormat.parse("@HypeRaker\n")
-        AiMusicFilter.setDataset(parsed.handles, parsed.channelIds, null, parsed.size)
+    fun `a Topic channel matches the database name`() {
+        install(artist("HypeRaker", ai = 1))
         AiMusicFilter.setEnabled(true)
 
         assertTrue(AiMusicFilter.blocks(song("HypeRaker - Topic")))
     }
 
     @Test
-    fun `community handles match display names with separators folded`() {
-        val parsed = AiMusicBlocklistFormat.parse(
-            """
-            ! Last Modified: 2026-07-19
-            @suno_ai
-            @tylerthecreator
-            """.trimIndent(),
+    fun `community names match exactly, never as a substring`() {
+        install(
+            artist("Suno", ai = 5),
+            artist("Tyler, The Creator", ai = 5),
         )
-        AiMusicFilter.setDataset(parsed.handles, parsed.channelIds, parsed.updated, parsed.size)
         AiMusicFilter.setEnabled(true)
 
-        assertTrue(AiMusicFilter.blocks(song("Suno AI")))
-        assertTrue(AiMusicFilter.blocks(song("Suno_AI")))
-        assertTrue(AiMusicFilter.blocks(song("Tyler, The Creator")))
-        // Exact folded names only: a listed Suno must not take Sunofficial.
+        assertTrue(AiMusicFilter.blocks(song("Suno")))
+        assertTrue(AiMusicFilter.blocks(song("SUNO")))
+        assertTrue(AiMusicFilter.blocks(song("Suno - Topic")))
+        // Exact ids only: a listed Suno must not take Sunofficial.
         assertFalse(AiMusicFilter.blocks(song("Sunofficial")))
-        assertFalse(AiMusicFilter.blocks(song("Tyler")))
+        assertTrue(AiMusicFilter.blocks(song("Tyler, The Creator")))
     }
 
     @Test
-    fun `community channel ids match exactly`() {
-        val parsed = AiMusicBlocklistFormat.parse("UC_suno\n")
-        AiMusicFilter.setDataset(parsed.handles, parsed.channelIds, null, parsed.size)
+    fun `a human-majority SoundProof entry is not blocked`() {
+        install(artist("A Real Band", ai = 1, human = 3))
         AiMusicFilter.setEnabled(true)
 
-        assertTrue(AiMusicFilter.blocks(song("Whatever the channel is called", artistId = "UC_suno")))
-        assertFalse(AiMusicFilter.blocks(song("Whatever the channel is called", artistId = "UC_other")))
+        assertFalse(AiMusicFilter.blocks(song("A Real Band")))
+    }
+
+    @Test
+    fun `a 50-50 split is not AI until the share is lowered`() {
+        install(artist("Split Verdict", ai = 1, human = 1))
+        AiMusicFilter.setEnabled(true)
+
+        assertFalse(AiMusicFilter.blocks(song("Split Verdict")))
+        AiMusicFilter.setPolicy(SoundProofPolicy(minimumAiPercent = 50))
+        assertTrue(AiMusicFilter.blocks(song("Split Verdict")))
+    }
+
+    @Test
+    fun `the vote floor is respected`() {
+        install(artist("One Vote", ai = 1), artist("Verified AI", ai = 1, verified = true))
+        AiMusicFilter.setEnabled(true)
+
+        assertTrue(AiMusicFilter.blocks(song("One Vote")))
+        AiMusicFilter.setPolicy(SoundProofPolicy(minimumVotes = 3))
+        assertFalse(AiMusicFilter.blocks(song("One Vote")))
+        assertTrue(AiMusicFilter.blocks(song("Verified AI")))
+    }
+
+    @Test
+    fun `a duo entry is matched as a whole before its parts`() {
+        install(
+            artist("Honey & Buck", ai = 5),
+            artist("Honey", human = 5),
+            artist("Buck", human = 5),
+        )
+        AiMusicFilter.setEnabled(true)
+
+        assertTrue(AiMusicFilter.blocks(song("Honey & Buck")))
     }
 
     @Test
     fun `a second credited artist is enough to hide the track`() {
-        AiMusicFilter.setUserBlocked(listOf(BlockedArtist("Ghostwriter")))
+        install(artist("Ghostwriter", ai = 5), artist("Real Artist", human = 5))
+        AiMusicFilter.setEnabled(true)
         val track = song(
             artist = "Real Artist, Ghostwriter",
             artists = listOf(
@@ -120,7 +160,7 @@ class AiMusicFilterTest {
     }
 
     @Test
-    fun `personal blocks apply while the community list is off`() {
+    fun `personal blocks apply while SoundProof is off`() {
         AiMusicFilter.setUserBlocked(listOf(BlockedArtist("Suno")))
         AiMusicFilter.setEnabled(false)
 
@@ -134,6 +174,19 @@ class AiMusicFilterTest {
 
         assertTrue(AiMusicFilter.blocks(song("Someone Else", artistId = "UC_SUNO")))
         assertFalse(AiMusicFilter.blocks(song("Suno", artistId = "UC_OTHER")))
+    }
+
+    @Test
+    fun `a personal block hides a collab through its credited artists`() {
+        AiMusicFilter.setUserBlocked(listOf(BlockedArtist("Ghostwriter")))
+        val track = song(
+            artist = "Real Artist, Ghostwriter",
+            artists = listOf(
+                ArtistRef("Real Artist", "UC_REAL"),
+                ArtistRef("Ghostwriter", "UC_GHOST"),
+            ),
+        )
+        assertTrue(AiMusicFilter.blocks(track))
     }
 
     @Test
@@ -160,24 +213,14 @@ class AiMusicFilterTest {
     }
 
     @Test
-    fun `the parser reads metadata, folds handles, and ignores junk`() {
-        val parsed = AiMusicBlocklistFormat.parse(
-            """
-            ! AI Block Community Blocklist
-            ! Last Modified: 2026-07-19
-            ! Total Channels: 3
-            !
-            @suno_ai
-            @Suno_AI
-            UCabc123
-            this is not an entry
-            """.trimIndent(),
-        )
+    fun `the state reports the thresholds and bumps its revision`() {
+        AiMusicFilter.setPolicy(SoundProofPolicy(minimumVotes = 3, minimumAiPercent = 70))
+        val state = AiMusicFilter.state.value
+        assertEquals(3, state.minimumVotes)
+        assertEquals(70, state.minimumAiPercent)
 
-        assertEquals(setOf("suno ai"), parsed.handles)
-        assertEquals(setOf("UCabc123"), parsed.channelIds)
-        assertEquals("2026-07-19", parsed.updated)
-        assertEquals(3, parsed.declaredCount)
-        assertEquals(2, parsed.size)
+        val before = state.revision
+        AiMusicFilter.setPolicy(SoundProofPolicy(minimumVotes = 5, minimumAiPercent = 80))
+        assertTrue(AiMusicFilter.state.value.revision > before)
     }
 }

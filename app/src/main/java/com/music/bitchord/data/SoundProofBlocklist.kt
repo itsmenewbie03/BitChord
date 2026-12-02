@@ -11,6 +11,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -21,49 +22,47 @@ import java.time.Instant
 import java.time.ZoneId
 
 /**
- * Owns the community AI-artist blocklist and the listener's own blocks.
+ * Owns the SoundProof community database and the listener's own blocks.
  *
- * ## The community list
+ * ## The community database
  *
- * [AiSList](https://github.com/Override92/AiSList) is a community-maintained
- * list of YouTube channels that use AI-generated music, published under
- * CC BY-NC 4.0. It is *not* bundled with BitChord: the licence does not allow
- * redistributing it with the app, and a list this size is better fresh than
- * frozen into an APK. The text is downloaded once, cached in the app's files
- * directory, and refreshed weekly while the filter is on. The settings screen
- * names the source and its licence beside the download row.
+ * [SoundProof](https://github.com/NuclearBlox/SoundProof-extension) is a
+ * community-maintained database of music artists, each with votes saying
+ * whether it makes AI-generated music. The daily dump is published under the
+ * ODbL. It is *not* bundled with BitChord: a database this size is better fresh
+ * than frozen into an APK, and its licence lets the project redistribute it but
+ * not impose further restrictions on it. The file is downloaded once, cached in
+ * the app's files directory, and refreshed daily while the filter is on.
  *
  * ## What is stored where
  *
- * The downloaded text lives in [FILE_NAME]; the time it was fetched and the
+ * The downloaded JSON lives in [FILE_NAME]; the time it was fetched and the
  * listener's own blocks live in [PREFS]. [AiMusicFilter] holds the parsed
- * sets, because that is what every recommendation call reads.
+ * directory and the thresholds, because that is what every recommendation call
+ * reads. [PREFS] keeps its old name so the personal blocklist written by the
+ * AiSList-era build survives this migration.
  *
  * ## Startup
  *
  * [init] is called once from `BitChordApplication`, after `AppSettings.init`.
- * The personal blocklist and the enabled switch are installed synchronously —
- * both are tiny — while the cached text is read and parsed on a background
- * thread. If the listener has the filter on, that background pass also
- * refreshes the list when it is missing or more than [REFRESH_AFTER_MS] old.
- * Home's own reloader watches [AiMusicFilter.state] and rebuilds when the
- * parsed list lands, so the first page is never permanently unfiltered.
+ * The personal blocklist, the switch and the thresholds are installed
+ * synchronously — all are tiny — while the cached dump is read and parsed on a
+ * background thread. If the listener has the filter on, that background pass
+ * also refreshes the dump when it is missing or more than [REFRESH_AFTER_MS]
+ * old. Home's own reloader watches [AiMusicFilter.state] and rebuilds when the
+ * parsed database lands, so the first page is never permanently unfiltered.
  */
-object AiMusicBlocklist {
+object SoundProofBlocklist {
 
     private const val TAG = "BitChord"
 
-    /** AiSList's high-confidence blocklist. See the object doc for the licence. */
-    private const val URL =
-        "https://raw.githubusercontent.com/Override92/AiSList/main/AiSList/aislist_blocklist.txt"
-
     private const val PREFS = "ai_music_blocklist"
     private const val KEY_USER_BLOCKED = "user_blocked"
-    private const val KEY_CACHED_AT = "cached_at"
-    private const val FILE_NAME = "aislist_blocklist.txt"
+    private const val KEY_CACHED_AT = "soundproof_cached_at"
+    private const val FILE_NAME = "soundproof_artists.json"
 
-    /** A week: the list is maintained continuously, but nothing here is urgent. */
-    private const val REFRESH_AFTER_MS = 7L * 24 * 60 * 60 * 1000
+    /** A day: SoundProof publishes a fresh dump every day. */
+    private const val REFRESH_AFTER_MS = 24L * 60 * 60 * 1000
 
     private val json = Json { ignoreUnknownKeys = true }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -93,6 +92,7 @@ object AiMusicBlocklist {
                 .onFailure { Log.w(TAG, "AI blocklist unreadable: ${it.message}") }
         }
         AiMusicFilter.setEnabled(AppSettings.aiMusicFilterEnabled.value)
+        AiMusicFilter.setPolicy(currentPolicy())
         scope.launch {
             loadCached()
             // Follows the switch rather than only reading it once, so a
@@ -102,9 +102,16 @@ object AiMusicBlocklist {
                 if (enabled) ensureDataset()
             }
         }
+        scope.launch {
+            combine(
+                AppSettings.soundProofMinimumVotes,
+                AppSettings.soundProofMinimumAiPercent,
+            ) { votes, percent -> SoundProofPolicy(votes, percent) }
+                .collect { AiMusicFilter.setPolicy(it) }
+        }
     }
 
-    /** Switches the community list on or off. Personal blocks are unaffected. */
+    /** Switches the community database on or off. Personal blocks are unaffected. */
     fun setEnabled(enabled: Boolean) {
         AppSettings.setAiMusicFilterEnabled(enabled)
         AiMusicFilter.setEnabled(enabled)
@@ -112,10 +119,10 @@ object AiMusicBlocklist {
     }
 
     /**
-     * Downloads the community list and installs it.
+     * Downloads the SoundProof dump and installs it.
      *
      * Safe to call from the settings row: a second call while one is running is
-     * ignored, and a failure leaves the previously cached list in place.
+     * ignored, and a failure leaves the previously cached database in place.
      */
     fun refresh() {
         if (refreshing || !this::appContext.isInitialized) return
@@ -125,38 +132,33 @@ object AiMusicBlocklist {
         scope.launch {
             try {
                 val request = Request.Builder()
-                    .url(URL)
+                    .url(SoundProof.DUMP_URL)
                     .header("User-Agent", "BitChord")
                     .build()
                 val text = Http.client.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) error("HTTP ${response.code}")
                     response.body?.string() ?: error("empty response")
                 }
-                val parsed = AiMusicBlocklistFormat.parse(text)
-                if (parsed.size == 0) error("the blocklist came back empty")
+                val directory = SoundProof.parse(text)
+                if (directory.size == 0) error("the SoundProof database came back empty")
 
                 val target = File(appContext.filesDir, FILE_NAME)
                 val temp = File(appContext.filesDir, "$FILE_NAME.tmp")
                 temp.writeText(text)
                 if (!temp.renameTo(target)) {
                     target.delete()
-                    check(temp.renameTo(target)) { "could not replace the cached blocklist" }
+                    check(temp.renameTo(target)) { "could not replace the cached SoundProof database" }
                 }
 
                 val fetchedAt = System.currentTimeMillis()
                 prefs.edit().putLong(KEY_CACHED_AT, fetchedAt).apply()
-                AiMusicFilter.setDataset(
-                    parsed.handles,
-                    parsed.channelIds,
-                    parsed.updated ?: dateOf(fetchedAt),
-                    parsed.size,
-                )
-                Log.i(TAG, "AiSList installed: ${parsed.handles.size} handles, ${parsed.channelIds.size} channels")
+                AiMusicFilter.setDataset(directory, dateOf(fetchedAt))
+                Log.i(TAG, "SoundProof installed: ${directory.size} artists")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 _lastError.value = e.message ?: e.javaClass.simpleName
-                Log.w(TAG, "AiSList refresh failed: ${e.message}")
+                Log.w(TAG, "SoundProof refresh failed: ${e.message}")
             } finally {
                 refreshing = false
                 _refreshing.value = false
@@ -167,9 +169,9 @@ object AiMusicBlocklist {
     /**
      * Blocks one artist for this listener, from a song's menu.
      *
-     * The block applies immediately, whether or not the community list is on;
-     * that is what makes the row honest. Returns null when the artist was
-     * already blocked.
+     * The block applies immediately, whether or not SoundProof is on; that is
+     * what makes the row honest. Returns null when the artist was already
+     * blocked.
      */
     fun blockArtist(name: String, channelId: String? = null): BlockedArtist? {
         val entry = AiMusicFilter.blockArtist(name, channelId) ?: return null
@@ -183,28 +185,29 @@ object AiMusicBlocklist {
         persistUserBlocked()
     }
 
+    private fun currentPolicy() = SoundProofPolicy(
+        minimumVotes = AppSettings.soundProofMinimumVotes.value,
+        minimumAiPercent = AppSettings.soundProofMinimumAiPercent.value,
+    )
+
     private fun ensureDataset() {
         if (!this::prefs.isInitialized) return
         val fetchedAt = prefs.getLong(KEY_CACHED_AT, 0L)
         val fresh = fetchedAt > 0 && System.currentTimeMillis() - fetchedAt < REFRESH_AFTER_MS
-        if (!fresh) refresh()
+        val cached = File(appContext.filesDir, FILE_NAME).isFile
+        if (!fresh || !cached) refresh()
     }
 
     private fun loadCached() {
         val file = File(appContext.filesDir, FILE_NAME)
         if (!file.isFile) return
-        val parsed = runCatching { AiMusicBlocklistFormat.parse(file.readText()) }
-            .onFailure { Log.w(TAG, "cached AI blocklist unreadable: ${it.message}") }
+        val directory = runCatching { SoundProof.parse(file.readText()) }
+            .onFailure { Log.w(TAG, "cached SoundProof database unreadable: ${it.message}") }
             .getOrNull()
             ?: return
-        if (parsed.size == 0) return
+        if (directory.size == 0) return
         val fetchedAt = prefs.getLong(KEY_CACHED_AT, file.lastModified())
-        AiMusicFilter.setDataset(
-            parsed.handles,
-            parsed.channelIds,
-            parsed.updated ?: dateOf(fetchedAt),
-            parsed.size,
-        )
+        AiMusicFilter.setDataset(directory, dateOf(fetchedAt))
     }
 
     private fun persistUserBlocked() {
