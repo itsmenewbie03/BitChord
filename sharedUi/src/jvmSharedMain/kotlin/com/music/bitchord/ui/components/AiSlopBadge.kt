@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.music.bitchord.data.AiMusicFilter
+import com.music.bitchord.data.model.ShelfItem
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.sharedui.resources.*
 import org.jetbrains.compose.resources.stringResource
@@ -45,6 +46,19 @@ fun rememberAiSlop(song: Song): Boolean {
     val badges = LocalAiSlopBadges.current
     LocalAiMusicFilterState.current
     return badges && AiMusicFilter.blocks(song)
+}
+
+/**
+ * Whether a home card — a Recents row, a shelf item — should carry the badge.
+ *
+ * History-like shelves are never filtered, so this is the only way their rows
+ * can say what playback is about to do with them.
+ */
+@Composable
+fun rememberAiSlop(item: ShelfItem): Boolean {
+    val badges = LocalAiSlopBadges.current
+    LocalAiMusicFilterState.current
+    return badges && AiMusicFilter.blocks(item)
 }
 
 /** A small outlined badge naming a track the playback filter will skip. */

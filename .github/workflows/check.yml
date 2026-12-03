@@ -43,7 +43,9 @@ jobs:
       - run: chmod +x gradlew
 
       - name: Tests
-        run: ./gradlew testDevDebugUnitTest
+        # The SoundProof and filter rules live in :shared, whose JVM tests are
+        # not part of the app's test task.
+        run: ./gradlew testDevDebugUnitTest :shared:jvmTest
 
       - name: Build the dev APK
         run: ./gradlew assembleDevDebug

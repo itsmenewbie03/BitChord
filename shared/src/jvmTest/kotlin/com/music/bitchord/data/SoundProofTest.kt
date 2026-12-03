@@ -29,6 +29,13 @@ class SoundProofTest {
     }
 
     @Test
+    fun `the display name drops the topic suffix and extra whitespace`() {
+        assertEquals("HypeRaker", SoundProof.displayName("  HypeRaker - Topic  "))
+        assertEquals("Hype Raker", SoundProof.displayName("Hype   Raker"))
+        assertEquals("", SoundProof.displayName(" - Topic "))
+    }
+
+    @Test
     fun `a single vote at sixty percent blocks and a tie does not`() {
         val policy = SoundProofPolicy()
         assertTrue(policy.isAi(artist("Solo", ai = 1)))

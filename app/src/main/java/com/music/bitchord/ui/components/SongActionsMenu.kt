@@ -122,6 +122,13 @@ fun SongActionsMenu(
     onOpenAlbum: (String) -> Unit,
     onOpenArtist: (String) -> Unit,
     /**
+     * Marks this track's artist as AI: the listener's own block applies
+     * immediately, and the same verdict is voted into SoundProof in the
+     * background. Null hides the row: a local file has no community artist
+     * behind it. See [com.music.bitchord.data.SoundProofVote].
+     */
+    onMarkArtistAsAi: (() -> Unit)? = null,
+    /**
      * Hides this track's artist from the surfaces the app chooses for the
      * listener — Home, radio, autoplay and recommendations. Null hides the row:
      * a local file has no YouTube artist behind it. See
@@ -386,6 +393,15 @@ fun SongActionsMenu(
                 accent = palette.accent,
                 description = song.artist.takeIf { it.isNotBlank() },
             ) { onOpenArtist(id) }
+        }
+        onMarkArtistAsAi?.let {
+            ActionRow(
+                icon = SfIcons.Warning,
+                label = stringResource(R.string.mark_artist_as_ai),
+                accent = palette.accent,
+                description = song.artist.takeIf { it.isNotBlank() },
+                onClick = it,
+            )
         }
         onBlockArtist?.let {
             ActionRow(

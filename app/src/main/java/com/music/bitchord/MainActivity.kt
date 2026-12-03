@@ -134,7 +134,10 @@ import com.music.bitchord.auth.SpotifyLoginScreen
 import com.music.bitchord.auth.WebSessionMode
 import com.music.bitchord.auth.YtMusicLoginScreen
 import com.music.bitchord.data.AppUpdateChecker
+import com.music.bitchord.data.SoundProof
 import com.music.bitchord.data.SoundProofBlocklist
+import com.music.bitchord.data.SoundProofVote
+import com.music.bitchord.data.SoundProofVoteResult
 import com.music.bitchord.data.LocalMediaRepository
 import com.music.bitchord.data.listentogether.JamInviteLink
 import com.music.bitchord.data.listentogether.ListenTogether
@@ -4792,6 +4795,43 @@ private fun BitChordApp(
                 },
                 onOpenArtist = { id ->
                     openPage(id, song.artist, context.getString(R.string.artist), BrowseType.ARTIST)
+                },
+                // The listener's own verdict first: the block lands before the
+                // vote leaves, because the daily SoundProof dump can take a day
+                // to catch up. The vote is a background courtesy — its failure
+                // never undoes the local mark.
+                onMarkArtistAsAi = if (song.localUri == null) {
+                    {
+                        val artistName = song.artists.firstOrNull()
+                            ?.name?.trim()?.takeIf { it.isNotEmpty() }
+                            ?: SoundProof.splitCredit(song.artist).firstOrNull()?.trim().orEmpty()
+                        songActions = null
+                        if (artistName.isNotEmpty()) {
+                            SoundProofBlocklist.markArtistAsAi(artistName)
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.marked_artist_as_ai_toast, artistName),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                            scope.launch {
+                                when (SoundProofVote.markAi(artistName)) {
+                                    SoundProofVoteResult.VERIFIED -> Toast.makeText(
+                                        context,
+                                        R.string.mark_artist_as_ai_verified,
+                                        Toast.LENGTH_LONG,
+                                    ).show()
+                                    SoundProofVoteResult.FAILED -> Toast.makeText(
+                                        context,
+                                        R.string.mark_artist_as_ai_vote_failed,
+                                        Toast.LENGTH_LONG,
+                                    ).show()
+                                    else -> Unit
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    null
                 },
                 // A personal block, independent of SoundProof: the row is an
                 // instruction, so it applies whether or not that switch is on.

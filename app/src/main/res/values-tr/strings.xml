@@ -1073,10 +1073,14 @@
     <string name="ai_blocklist_min_ai_value">%1$d%%</string>
     <string name="ai_blocklist_min_ai_subtitle">Share of AI votes needed. 60% keeps a 50/50 split from counting as AI.</string>
     <string name="blocked_artists">Blocked artists</string>
-    <string name="blocked_artists_none">No blocked artists. Use "Block this artist" on any song.</string>
+    <string name="blocked_artists_none">No blocked artists. Use "Mark as AI" or "Block this artist" on any song.</string>
     <string name="unblock">Unblock</string>
     <string name="block_this_artist">Block this artist</string>
     <string name="blocked_artist_toast">%1$s blocked</string>
+    <string name="mark_artist_as_ai">Mark as AI</string>
+    <string name="marked_artist_as_ai_toast">%1$s marked as AI</string>
+    <string name="mark_artist_as_ai_verified">Marked locally. SoundProof has this artist verified, so voting is locked.</string>
+    <string name="mark_artist_as_ai_vote_failed">Marked locally, but the SoundProof vote failed.</string>
     <string name="hide_recents">Hide Recents</string>
     <string name="hide_home_videos">Hide videos from Home</string>
     <string name="hide_home_videos_subtitle">Shelves of only videos go too. Search, artists and playlists still show them</string>
