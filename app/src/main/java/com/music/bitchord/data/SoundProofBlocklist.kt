@@ -189,6 +189,19 @@ object SoundProofBlocklist {
      */
     fun markArtistAsAi(name: String): BlockedArtist? = blockArtist(name, channelId = null)
 
+    /**
+     * Clears this listener's name-only AI mark for one artist.
+     *
+     * The matching community vote is sent by the caller. A block made with
+     * "Block this artist" carries a channel id and stays: that row is an
+     * explicit instruction about one page, not a SoundProof verdict.
+     */
+    fun clearArtistAiMark(name: String): Boolean {
+        val changed = AiMusicFilter.clearArtistAiMark(name)
+        if (changed) persistUserBlocked()
+        return changed
+    }
+
     /** Removes one artist from the listener's own blocklist. */
     fun unblockArtist(artist: BlockedArtist) {
         AiMusicFilter.unblockArtist(artist)

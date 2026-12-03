@@ -63,6 +63,71 @@ class SoundProofVoteTest {
     }
 
     @Test
+    fun `a human vote is posted with the artist name and music platform`() {
+        server.enqueue(status("[]"))
+        server.enqueue(success())
+
+        assertEquals(SoundProofVoteResult.ACCEPTED, client.markHuman("Suno AI"))
+
+        val lookup = nextRequest()!!
+        assertEquals("/rest/v1/rpc/get_artist_status", lookup.path)
+        val lookupBody = Json.parseToJsonElement(lookup.body.readUtf8()).jsonObject
+        assertEquals("suno ai", lookupBody.getValue("target_id").jsonPrimitive.content)
+        val vote = nextRequest()!!
+        assertEquals("/rest/v1/rpc/handle_vote", vote.path)
+        val body = Json.parseToJsonElement(vote.body.readUtf8()).jsonObject
+        assertEquals("Suno AI", body.getValue("artist_id_input").jsonPrimitive.content)
+        assertEquals("human", body.getValue("vote_type_input").jsonPrimitive.content)
+        assertEquals("music", body.getValue("platform_input").jsonPrimitive.content)
+    }
+
+    @Test
+    fun `an existing human vote is left alone so it is not toggled off`() {
+        server.enqueue(
+            status("""[{"out_human":2,"out_ai":0,"out_verified":false,"my_current_vote":"human"}]"""),
+        )
+
+        assertEquals(SoundProofVoteResult.ALREADY_VOTED, client.markHuman("Suno AI"))
+        assertEquals("/rest/v1/rpc/get_artist_status", nextRequest()!!.path)
+        assertNull(nextRequest(), "voting the same side twice would remove the vote")
+    }
+
+    @Test
+    fun `a verified artist is not voted on as human`() {
+        server.enqueue(
+            status("""[{"out_human":1,"out_ai":0,"out_verified":true,"my_current_vote":null}]"""),
+        )
+
+        assertEquals(SoundProofVoteResult.VERIFIED, client.markHuman("Taylor Swift"))
+        assertEquals("/rest/v1/rpc/get_artist_status", nextRequest()!!.path)
+        assertNull(nextRequest(), "a locked artist must not receive a vote")
+    }
+
+    @Test
+    fun `an AI vote is replaced by a human vote`() {
+        server.enqueue(
+            status("""[{"out_human":0,"out_ai":2,"out_verified":false,"my_current_vote":"ai"}]"""),
+        )
+        server.enqueue(success())
+
+        assertEquals(SoundProofVoteResult.ACCEPTED, client.markHuman("Suno AI"))
+        assertEquals("/rest/v1/rpc/get_artist_status", nextRequest()!!.path)
+        val vote = nextRequest()!!
+        assertEquals("/rest/v1/rpc/handle_vote", vote.path)
+        assertEquals(
+            "human",
+            Json.parseToJsonElement(vote.body.readUtf8())
+                .jsonObject.getValue("vote_type_input").jsonPrimitive.content,
+        )
+    }
+
+    @Test
+    fun `a blank name is never sent for a human vote`() {
+        assertEquals(SoundProofVoteResult.FAILED, client.markHuman("   "))
+        assertNull(nextRequest())
+    }
+
+    @Test
     fun `a verified artist is not voted on`() {
         server.enqueue(
             status("""[{"out_human":1,"out_ai":0,"out_verified":true,"my_current_vote":null}]"""),
