@@ -1065,6 +1065,16 @@ class CrossfadeController(
             AppSettings.smartTransitionWindow.value = null
             return
         }
+        // Never blend into — or out of — a track the playback filter is about
+        // to skip. A crossfade starts the incoming track early, so the service
+        // would otherwise have to cut away from audio it had already begun.
+        val nextIndex = player.nextMediaItemIndex
+        val nextItem = if (nextIndex == C.INDEX_UNSET) null else player.getMediaItemAt(nextIndex)
+        if (player.currentMediaItem?.isAiBlocked() == true || nextItem?.isAiBlocked() == true) {
+            AppSettings.smartTransitionWindow.value = null
+            AppSettings.smartMixInProgress.value = false
+            return
+        }
 
         val duration = player.duration
         if (duration == C.TIME_UNSET || duration <= 0L) return
@@ -1151,6 +1161,13 @@ class CrossfadeController(
         // One-item repeat-all: "next" is the song already playing, never a pair.
         if (isSelfTransition(player.currentMediaItemIndex, nextIndex)) return
         val nextItem = player.getMediaItemAt(nextIndex)
+        // A blocked pair is not a transition, it is a skip. Planning one would
+        // start the AI track early and make the service cut it off mid-blend.
+        if (currentItem.isAiBlocked() || nextItem.isAiBlocked()) {
+            AppSettings.smartTransitionWindow.value = null
+            AppSettings.smartMixInProgress.value = false
+            return
+        }
         // Even a manual catalogue match is still video-origin. AutoMix's
         // analysis and cueing are deliberately never applied to either side
         // of a transition involving a video row.
@@ -1507,6 +1524,13 @@ class CrossfadeController(
         if (out === into) return false
         val nextIndex = out.nextMediaItemIndex
         if (nextIndex == C.INDEX_UNSET) return false
+        // The final veto, after every timing and style decision above: a pair
+        // involving a blocked track never gets as far as arming the standby.
+        if (out.currentMediaItem?.isAiBlocked() == true ||
+            out.getMediaItemAt(nextIndex).isAiBlocked()
+        ) {
+            return false
+        }
         // The last blend's stretch, if it is somehow still easing off: this
         // player is about to be the outgoing side of a new one.
         endEase(clickless = false)

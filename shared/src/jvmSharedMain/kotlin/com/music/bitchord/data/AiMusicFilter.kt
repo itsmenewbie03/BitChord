@@ -40,6 +40,12 @@ data class BlockedArtist(
  * were — the listener asked for those explicitly, and hiding a result there
  * would be answering a question they did not ask.
  *
+ * Playback is the one place the rule is unconditional. A blocked track is
+ * skipped wherever it came from, including a library row or an explicit
+ * playlist, because "the listener asked for this album" does not mean they
+ * asked to hear an artist they blocked. The optional aggressive UI mode does
+ * not hide those rows either; it badges them so the skip is not a surprise.
+ *
  * ## Two layers, one switch
  *
  * [State.enabled] governs the SoundProof community database ([setDataset]).

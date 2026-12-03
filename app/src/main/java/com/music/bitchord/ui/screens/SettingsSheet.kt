@@ -309,6 +309,7 @@ fun SettingsScreen(
     val hideTopPicks by AppSettings.hideTopPicks.collectAsStateWithLifecycle()
     val hideHomeMoods by AppSettings.hideHomeMoods.collectAsStateWithLifecycle()
     val aiMusicFilterEnabled by AppSettings.aiMusicFilterEnabled.collectAsStateWithLifecycle()
+    val aiMusicFilterAggressive by AppSettings.aiMusicFilterAggressive.collectAsStateWithLifecycle()
     val aiFilterState by AiMusicFilter.state.collectAsStateWithLifecycle()
     val aiFilterRefreshing by SoundProofBlocklist.refreshingFlow.collectAsStateWithLifecycle()
     val aiFilterError by SoundProofBlocklist.lastError.collectAsStateWithLifecycle()
@@ -1101,6 +1102,23 @@ fun SettingsScreen(
                             AppSettings.MAX_SOUNDPROOF_MINIMUM_AI_PERCENT.toFloat(),
                         steps = (AppSettings.MAX_SOUNDPROOF_MINIMUM_AI_PERCENT -
                             AppSettings.MIN_SOUNDPROOF_MINIMUM_AI_PERCENT) / 5 - 1,
+                    )
+                }
+                val aggressiveTitle = stringResource(R.string.ai_music_filter_aggressive)
+                row(aggressiveTitle, "ai", "slop", "badge", "everywhere", "aggressive") {
+                    SettingsRow(
+                        icon = SfIcons.AutoAwesome,
+                        title = aggressiveTitle,
+                        subtitle = stringResource(R.string.ai_music_filter_aggressive_subtitle),
+                        trailing = {
+                            IosSwitch(
+                                checked = aiMusicFilterAggressive,
+                                onCheckedChange = AppSettings::setAiMusicFilterAggressive,
+                            )
+                        },
+                        onClick = {
+                            AppSettings.setAiMusicFilterAggressive(!aiMusicFilterAggressive)
+                        },
                     )
                 }
             }

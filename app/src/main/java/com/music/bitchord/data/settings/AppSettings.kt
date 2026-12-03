@@ -520,6 +520,13 @@ object AppSettings {
      */
     val aiMusicFilterEnabled = MutableStateFlow(false)
 
+    /**
+     * Marks every blocked track in place instead of relying on the feed
+     * filter: search, albums, playlists, the library and history keep every
+     * row and draw an "AI Slop" badge on the ones playback will skip.
+     */
+    val aiMusicFilterAggressive = MutableStateFlow(false)
+
     /** Community votes an artist needs before SoundProof can hide it. */
     val soundProofMinimumVotes = MutableStateFlow(DEFAULT_SOUNDPROOF_MINIMUM_VOTES)
 
@@ -1138,6 +1145,7 @@ object AppSettings {
         dontRepeatSuggestions.value = prefs.getBoolean(KEY_DONT_REPEAT_SUGGESTIONS, false)
         preferMusicOnly.value = prefs.getBoolean(KEY_PREFER_MUSIC_ONLY, false)
         aiMusicFilterEnabled.value = prefs.getBoolean(KEY_AI_MUSIC_FILTER_ENABLED, false)
+        aiMusicFilterAggressive.value = prefs.getBoolean(KEY_AI_MUSIC_FILTER_AGGRESSIVE, false)
         soundProofMinimumVotes.value = prefs.getInt(KEY_SOUNDPROOF_MINIMUM_VOTES, DEFAULT_SOUNDPROOF_MINIMUM_VOTES)
             .coerceIn(MIN_SOUNDPROOF_MINIMUM_VOTES, MAX_SOUNDPROOF_MINIMUM_VOTES)
         soundProofMinimumAiPercent.value =
@@ -1636,6 +1644,11 @@ object AppSettings {
     fun setAiMusicFilterEnabled(value: Boolean) {
         aiMusicFilterEnabled.value = value
         prefs.edit().putBoolean(KEY_AI_MUSIC_FILTER_ENABLED, value).apply()
+    }
+
+    fun setAiMusicFilterAggressive(value: Boolean) {
+        aiMusicFilterAggressive.value = value
+        prefs.edit().putBoolean(KEY_AI_MUSIC_FILTER_AGGRESSIVE, value).apply()
     }
 
     fun setSoundProofMinimumVotes(value: Int) {
@@ -2508,6 +2521,7 @@ object AppSettings {
     private const val KEY_DONT_REPEAT_SUGGESTIONS = "dont_repeat_suggestions"
     private const val KEY_PREFER_MUSIC_ONLY = "prefer_music_only"
     private const val KEY_AI_MUSIC_FILTER_ENABLED = "ai_music_filter_enabled"
+    private const val KEY_AI_MUSIC_FILTER_AGGRESSIVE = "ai_music_filter_aggressive"
     private const val KEY_SOUNDPROOF_MINIMUM_VOTES = "soundproof_minimum_votes"
     private const val KEY_SOUNDPROOF_MINIMUM_AI_PERCENT = "soundproof_minimum_ai_percent"
     private const val KEY_HIDE_RECENTS = "hide_recents"

@@ -127,6 +127,7 @@ import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.atomic.AtomicLong
 import com.music.bitchord.data.Http
 import com.music.bitchord.auth.SignedIn
+import com.music.bitchord.data.AiMusicFilter
 import com.music.bitchord.data.LikeState
 import com.music.bitchord.data.NerdStats
 import com.music.bitchord.data.TrackLog
@@ -751,6 +752,29 @@ class PlaybackService : MediaLibraryService() {
      */
     private var consecutiveErrorSkips = 0
 
+    /**
+     * The brake on the AI filter's playback rule. Every blocked track is
+     * skipped, but only [AiSkipBudget.MAX_CONSECUTIVE_AI_SKIPS] of them in a
+     * row; after that playback stops rather than auditioning a whole AI queue.
+     */
+    private val aiSkipBudget = AiSkipBudget()
+
+    /**
+     * True while a skip made here is landing. A transition it causes arrives
+     * as [Player.MEDIA_ITEM_TRANSITION_REASON_SEEK], the same reason a press of
+     * Next produces, and the two must not spend the same budget.
+     */
+    private var aiSkipInFlight = false
+
+    /** A blocked track left at the end of the queue while AutoPlay looks for a clean one. */
+    private var aiSkipAwaitingAutoplay: String? = null
+
+    /** Whether playback should resume once AutoPlay appends the clean track. */
+    private var aiSkipResumeAfterAutoplay = false
+
+    /** Gives AutoPlay a moment to answer before leaving the listener parked. */
+    private var aiSkipAutoplayTimeout: Job? = null
+
     private var scrobbleManager: ScrobbleManager? = null
     private var listenBrainzSong: Song? = null
 
@@ -1159,12 +1183,17 @@ class PlaybackService : MediaLibraryService() {
             // *first* item of the other player — so it is booked by
             // [adoptPlayer] instead, and what is left arriving here is only ever
             // ExoPlayer moving the queue on by itself, a repeat, or a skip.
-            onTrackBecameCurrent(
+            val normalTrack = onTrackBecameCurrent(
                 mediaItem,
                 previousEnded = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO ||
                     reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT,
                 reason = reason,
             )
+            // A blocked track is skipped from inside the call above. Its
+            // bookkeeping belongs to the clean track that follows, whose own
+            // transition has already run; finishing this one would scrobble,
+            // record and seed AutoPlay with the track that was never played.
+            if (!normalTrack) return
             // Prune consumed USER_QUEUE entries when playback enters CONTEXT,
             // keeping the timeline clean and ensuring REPEAT_MODE_ALL loops only CONTEXT items.
             if (!isQueueUndoRestoring(exoPlayer)) QueueCoordinator.consumePlayedUserQueue(exoPlayer)
@@ -1301,6 +1330,10 @@ class PlaybackService : MediaLibraryService() {
                 // make the current track eligible for a fresh load.
                 refreshAutoplayIfQueueEmpty()
             }
+            // A blocked track alone at the end of the queue paused and asked
+            // AutoPlay for company. This is how the clean track it appended
+            // turns into the skip the listener was owed.
+            resumePendingAiSkip(exoPlayer)
         }
     }
 
@@ -1503,6 +1536,12 @@ class PlaybackService : MediaLibraryService() {
                     refreshCustomLayouts()
                     publishWidgetState()
                 }
+        }
+        // Enabling the filter, installing a fresh SoundProof dump or blocking
+        // an artist applies to playback as well as to the feeds. This is what
+        // moves off a track that was already current when the rules changed.
+        scope.launch {
+            AiMusicFilter.state.collect { enforceAiFilterOnCurrentTrack() }
         }
         // A device file's heart, liked from the app, the notification or a widget.
         scope.launch {
@@ -4252,7 +4291,7 @@ class PlaybackService : MediaLibraryService() {
         // that callback is driven explicitly instead. Without this the crossfade
         // would silently stop scrobbling, stop writing history, stop honouring
         // "sleep after this song" and stop reading ahead.
-        onTrackBecameCurrent(
+        val normalTrack = onTrackBecameCurrent(
             incoming.currentMediaItem,
             previousEnded = true,
             reason = Player.MEDIA_ITEM_TRANSITION_REASON_AUTO,
@@ -4261,6 +4300,10 @@ class PlaybackService : MediaLibraryService() {
         // A blended advance never reaches the listener-driven prune above: do
         // it here so consumed USER_QUEUE rows cannot be replayed by repeat-all.
         QueueCoordinator.consumePlayedUserQueue(incoming)
+        // The incoming track was blocked and has already been skipped. The
+        // transition that lands on the clean one runs the rest of this path
+        // for itself, including the AutoPlay refill below.
+        if (!normalTrack) return
 
         // A crossfade starts the incoming item on the player that was idle, so
         // it never delivers onMediaItemTransition to playbackListener. Keep
@@ -4357,6 +4400,230 @@ class PlaybackService : MediaLibraryService() {
     }
 
     /**
+     * Applies the AI filter to the track that has just become current.
+     *
+     * Returns true when the track is blocked, in which case a skip has already
+     * been requested (or the budget has stopped the run) and the caller must
+     * not run the normal bookkeeping for it. A blocked track is the one case
+     * where "became current" must not reach history, scrobbling or AutoPlay's
+     * seed: the listener never heard it, and the clean track behind it is the
+     * one all of that belongs to.
+     */
+    private fun aiTrackVetoed(
+        mediaItem: MediaItem?,
+        exoPlayer: ExoPlayer,
+        reason: Int,
+        previousEnded: Boolean,
+    ): Boolean {
+        val song = mediaItem?.toSong() ?: return false
+        val ownSkip = aiSkipInFlight
+        aiSkipInFlight = false
+        if (!AiMusicFilter.blocks(song)) {
+            aiSkipBudget.reset()
+            clearAiSkipWait()
+            return false
+        }
+        // A press of Next is the listener taking over: the automatic run is
+        // over, and the next ten blocked tracks may be walked past again.
+        if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK && !ownSkip) {
+            aiSkipBudget.reset()
+        }
+        when (aiSkipBudget.evaluate(song.videoId, exoPlayer.currentMediaItemIndex, blocked = true)) {
+            AiSkipBudget.Verdict.SKIP -> {
+                // The listener never hears this track, but the one before it
+                // was a real listen and still has to be closed out: its
+                // finished scrobble, its watchtime and a pending "sleep after
+                // this song" all hang off that transition. The bookkeeping for
+                // the new track starts with the clean one behind this run.
+                closeOutgoingListen(previousEnded)
+                skipBlockedTrack(exoPlayer, song)
+            }
+            AiSkipBudget.Verdict.STOP -> {
+                closeOutgoingListen(previousEnded)
+                stopOnBlockedTrack(exoPlayer, song, budgetSpent = true)
+            }
+            AiSkipBudget.Verdict.CLEAN, AiSkipBudget.Verdict.ALREADY_HANDLED -> Unit
+        }
+        return true
+    }
+
+    /**
+     * Moves off a blocked track, or asks AutoPlay for somewhere to move to.
+     *
+     * A queue with a next track costs one seek. At the end of a queue there is
+     * nothing to seek to yet, so the blocked track is paused — it must not keep
+     * making sound while the listener waits — and AutoPlay is allowed to append
+     * the station that track would have started. [resumePendingAiSkip] finishes
+     * the move once those items land; a bounded wait keeps a station that has
+     * nothing clean to offer from leaving playback parked forever.
+     */
+    private fun skipBlockedTrack(exoPlayer: ExoPlayer, song: Song) {
+        if (exoPlayer.hasNextMediaItem()) {
+            clearAiSkipWait()
+            aiSkipInFlight = true
+            exoPlayer.seekToNextMediaItem()
+            return
+        }
+        if (autoplayEnabled(ListenTogether.state.value) &&
+            exoPlayer.repeatMode != Player.REPEAT_MODE_ALL
+        ) {
+            aiSkipAwaitingAutoplay = song.videoId
+            aiSkipResumeAfterAutoplay = exoPlayer.playWhenReady
+            exoPlayer.pause()
+            autoplayLoadJob?.cancel()
+            autoplayLoadJob = null
+            autoplaySeed = null
+            loadAutoplayForCurrentTrack()
+            aiSkipAutoplayTimeout?.cancel()
+            aiSkipAutoplayTimeout = scope.launch {
+                delay(AI_SKIP_AUTOPLAY_WAIT_MS)
+                val current = player ?: return@launch
+                if (aiSkipAwaitingAutoplay == song.videoId &&
+                    current.currentMediaItem?.mediaId == song.videoId &&
+                    !current.hasNextMediaItem()
+                ) {
+                    stopOnBlockedTrack(current, song)
+                }
+            }
+            return
+        }
+        stopOnBlockedTrack(exoPlayer, song)
+    }
+
+    /** Finishes a skip that was waiting for AutoPlay to append a clean track. */
+    private fun resumePendingAiSkip(exoPlayer: ExoPlayer) {
+        val awaiting = aiSkipAwaitingAutoplay ?: return
+        if (exoPlayer.currentMediaItem?.mediaId != awaiting) {
+            clearAiSkipWait()
+            return
+        }
+        if (!exoPlayer.hasNextMediaItem()) return
+        val resume = aiSkipResumeAfterAutoplay
+        clearAiSkipWait()
+        aiSkipInFlight = true
+        exoPlayer.seekToNextMediaItem()
+        if (resume) exoPlayer.play()
+    }
+
+    private fun clearAiSkipWait() {
+        aiSkipAwaitingAutoplay = null
+        aiSkipResumeAfterAutoplay = false
+        aiSkipAutoplayTimeout?.cancel()
+        aiSkipAutoplayTimeout = null
+    }
+
+    /**
+     * The budget's answer to an endless run of blocked tracks: leave the
+     * current one paused and say why, rather than seeking forever. The queue
+     * stays intact so the listener can skip on, choose something else, or turn
+     * the filter off.
+     */
+    private fun stopOnBlockedTrack(
+        exoPlayer: ExoPlayer,
+        song: Song,
+        budgetSpent: Boolean = false,
+    ) {
+        clearAiSkipWait()
+        exoPlayer.pause()
+        Toast.makeText(
+            this,
+            if (budgetSpent) {
+                getString(R.string.ai_filter_skip_limit, AiSkipBudget.MAX_CONSECUTIVE_AI_SKIPS)
+            } else {
+                getString(R.string.ai_filter_no_clean_next)
+            },
+            Toast.LENGTH_LONG,
+        ).show()
+        TrackLog.w(
+            "BitChord",
+            if (budgetSpent) {
+                "AI filter stopped after ${AiSkipBudget.MAX_CONSECUTIVE_AI_SKIPS} blocked tracks in a row"
+            } else {
+                "AI filter stopped at a blocked track with nothing clean after it"
+            },
+            about = song.videoId,
+        )
+    }
+
+    /**
+     * Re-checks the current track after a filter change. Enabling the switch,
+     * installing the daily SoundProof dump or blocking the playing artist is
+     * the same instruction as playing a blocked track: move off it.
+     */
+    private fun enforceAiFilterOnCurrentTrack() {
+        if (!AiMusicFilter.state.value.active) {
+            // A blocked end-of-queue track paused itself waiting for AutoPlay.
+            // Turning the filter off while that wait is pending means the
+            // track is welcome again, so give it back the playback it had.
+            val resume = aiSkipResumeAfterAutoplay
+            aiSkipBudget.reset()
+            clearAiSkipWait()
+            if (resume) player?.play()
+            return
+        }
+        val exoPlayer = player ?: return
+        val item = exoPlayer.currentMediaItem ?: return
+        if (!AiMusicFilter.blocks(item.toSong())) return
+        aiTrackVetoed(
+            item,
+            exoPlayer,
+            Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED,
+            previousEnded = false,
+        )
+    }
+
+    /**
+     * Closes the listen that was playing before the current track.
+     *
+     * Every track change owes the outgoing song its final flush — the last
+     * watchtime ping, the local listening record, and a finished ListenBrainz
+     * submit when it actually ran to its end. A blocked track is skipped before
+     * any of the incoming song's own bookkeeping starts, so it runs this first:
+     * otherwise a clean song that ended into an AI track never got its finished
+     * scrobble, and a pending "sleep after this song" never fired.
+     *
+     * Called twice on the blocked path (once when the blocked track becomes
+     * current, once when the clean track behind it does). That is safe: the
+     * tracker has no session left to close, and the stop calls are no-ops with
+     * nothing current.
+     */
+    private fun closeOutgoingListen(previousEnded: Boolean) {
+        // currentPosition already belongs to the new item by now, so the
+        // outgoing track is closed out on the last sampled value.
+        PlaybackTracker.onTrackChanged(lastPositionSeconds)
+        lastPositionSeconds = 0
+
+        // Scrobbling: stop old song, start new song
+        scrobbleManager?.onSongStop()
+        // And the local record, which needs the transition even when the track
+        // id doesn't change: repeat-one plays the same song again, and without
+        // this the second play through is a continuation of the first and is
+        // never counted.
+        ListeningRecorder.onStopped()
+
+        // ListenBrainz: submit finished for old song. The finished listen only
+        // counts when the track actually ended — an auto-advance, a repeat, or
+        // a crossfade at the very end. A manual skip (SEEK) means the song
+        // wasn't listened to, so it must not be scrobbled.
+        val prevSong = listenBrainzSong
+        val prevStart = listenBrainzStartMs
+        if (prevSong != null && previousEnded && prevStart > 0L) {
+            submitListenBrainzFinished(prevSong, prevStart, listenBrainzDurationMs)
+        }
+        listenBrainzSong = null
+        listenBrainzStartMs = 0L
+        listenBrainzDurationMs = null
+
+        // "Sleep after this song": the queue moving on by itself is the
+        // moment the track the user meant has finished. REPEAT counts
+        // too, or the timer would never fire with repeat-one on.
+        if (previousEnded && SleepTimer.afterTrack.value) {
+            pauseActiveForSleep()
+            SleepTimer.cancel()
+        }
+    }
+
+    /**
      * Everything that has to happen when a different song becomes the one
      * playing: history, scrobbles, ListenBrainz, the sleep timer, read-ahead
      * and the second look for a better copy.
@@ -4381,12 +4648,16 @@ class PlaybackService : MediaLibraryService() {
         previousEnded: Boolean,
         reason: Int,
         alreadyAudible: Boolean = false,
-    ) {
-        val exoPlayer = player ?: return
+    ): Boolean {
+        val exoPlayer = player ?: return false
         syncBoundedContextCursor(exoPlayer, mediaItem)
         if (boundedContextWindow != null && !ListenTogether.state.value.inParty) {
             saveBoundedContextSnapshot(exoPlayer)
         }
+        // The filter's playback rule. This is deliberately ahead of every
+        // other consequence of the track becoming current: a blocked track
+        // must not be counted as played even for the moment it takes to skip.
+        if (aiTrackVetoed(mediaItem, exoPlayer, reason, previousEnded)) return false
         currentAudioInputFormat = null
         NerdStats.onTrackTransition(mediaItem?.mediaId)
         // A rendition discarded and fetched again comes back under the same
@@ -4503,35 +4774,20 @@ class PlaybackService : MediaLibraryService() {
             about = mediaItem?.mediaId,
         )
 
-        // currentPosition already belongs to the new item by now, so
-        // the outgoing track is closed out on the last sampled value.
-        PlaybackTracker.onTrackChanged(lastPositionSeconds)
-        lastPositionSeconds = 0
+        // The outgoing listen is closed here, before the new track's own
+        // scrobbles and history start. A blocked incoming track runs the same
+        // close from [aiTrackVetoed]: it is skipped before this point, but the
+        // track before it was a real listen and still has to be accounted for.
+        closeOutgoingListen(previousEnded)
 
-        // Scrobbling: stop old song, start new song
-        scrobbleManager?.onSongStop()
-        // And the local record, which needs the transition even when the track
-        // id doesn't change: repeat-one plays the same song again, and without
-        // this the second play through is a continuation of the first and is
-        // never counted.
-        ListeningRecorder.onStopped()
         val newSong = mediaItem?.toSong()
         val durationMs = exoPlayer.duration.takeIf { it > 0 }
         if (exoPlayer.isPlaying) {
             scrobbleManager?.onSongStart(newSong, durationMs)
         }
 
-        // ListenBrainz: submit finished for old song, playing_now for new song.
-        // The finished listen only counts when the track actually ended —
-        // an auto-advance, a repeat, or a crossfade at the very end. A
-        // manual skip (SEEK) means the song wasn't listened to, so it must
-        // not be scrobbled.
-        val ended = previousEnded
-        val prevSong = listenBrainzSong
-        val prevStart = listenBrainzStartMs
-        if (prevSong != null && ended && prevStart > 0L) {
-            submitListenBrainzFinished(prevSong, prevStart, listenBrainzDurationMs)
-        }
+        // ListenBrainz: playing_now for the new song. The finished listen for
+        // the old one was already submitted by [closeOutgoingListen].
         listenBrainzSong = newSong
         listenBrainzStartMs = if (exoPlayer.isPlaying) System.currentTimeMillis() else 0L
         listenBrainzDurationMs = durationMs
@@ -4551,13 +4807,6 @@ class PlaybackService : MediaLibraryService() {
         // in between is Discord's own arithmetic.
         if (exoPlayer.isPlaying) pushDiscordPresence(exoPlayer)
 
-        // "Sleep after this song": the queue moving on by itself is the
-        // moment the track the user meant has finished. REPEAT counts
-        // too, or the timer would never fire with repeat-one on.
-        if (ended && SleepTimer.afterTrack.value) {
-            pauseActiveForSleep()
-            SleepTimer.cancel()
-        }
         if (exoPlayer.isPlaying) registerCurrentPlay()
         savePlaybackState(exoPlayer)
         convertVideosAround(exoPlayer)
@@ -4577,6 +4826,7 @@ class PlaybackService : MediaLibraryService() {
         publishWidgetState()
         loadLyricsForCurrentTrack()
         if (exoPlayer.isPlaying) startLyricsTicker()
+        return true
     }
 
     /** The background hunt for a better copy of whatever is playing. */
@@ -10812,6 +11062,14 @@ class PlaybackService : MediaLibraryService() {
          * only failing because there is no connection behind it.
          */
         const val MAX_CONSECUTIVE_SKIPS = 4
+
+        /**
+         * How long a blocked track at the end of the queue waits for AutoPlay
+         * to append something clean before playback is left paused — see
+         * [skipBlockedTrack]. Long enough for a radio request, short enough
+         * that a station with nothing to offer does not look like a hang.
+         */
+        const val AI_SKIP_AUTOPLAY_WAIT_MS = 12_000L
 
         /**
          * How far into an exception's causes a resolver verdict is looked for.

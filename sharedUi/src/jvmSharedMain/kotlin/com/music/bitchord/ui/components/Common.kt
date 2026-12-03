@@ -509,6 +509,7 @@ private fun SongRowContent(
     // has no match: shown, but not something a tap or a menu can act on.
     val matching = song.isMatchPending
     val unavailable = song.isMatchMissing
+    val aiSlop = rememberAiSlop(song)
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -583,6 +584,10 @@ private fun SongRowContent(
             ).joinToString(" · ")
             val quality = if (showSourceQuality) song.sourceQualityBadge() else null
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (aiSlop) {
+                    AiSlopBadge()
+                    Spacer(Modifier.width(6.dp))
+                }
                 if (quality != null) {
                     SourceQualityBadge(
                         quality = quality,
