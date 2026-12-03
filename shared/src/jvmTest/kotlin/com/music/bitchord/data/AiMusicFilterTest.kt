@@ -213,6 +213,16 @@ class AiMusicFilterTest {
     }
 
     @Test
+    fun `a history row stays but still reports blocked so it can be badged`() {
+        AiMusicFilter.setUserBlocked(listOf(BlockedArtist("Suno")))
+        val track = item("Generated", "Suno • Track")
+        val recents = HomeShelf("Recents", listOf(track))
+
+        assertEquals(1, AiMusicFilter.filterShelves(listOf(recents)).single().items.size)
+        assertTrue(AiMusicFilter.blocks(track))
+    }
+
+    @Test
     fun `the state reports the thresholds and bumps its revision`() {
         AiMusicFilter.setPolicy(SoundProofPolicy(minimumVotes = 3, minimumAiPercent = 70))
         val state = AiMusicFilter.state.value

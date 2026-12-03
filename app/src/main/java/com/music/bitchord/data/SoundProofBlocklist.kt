@@ -179,6 +179,16 @@ object SoundProofBlocklist {
         return entry
     }
 
+    /**
+     * Marks one artist as AI for this listener, from a song's menu.
+     *
+     * Stored by name, not channel: SoundProof's own vote is keyed on the artist
+     * name, and a Recents card usually carries no channel link, so a block made
+     * with an id alone would leave that row unbadged. The mark applies before
+     * this returns; the matching community vote is sent by the caller.
+     */
+    fun markArtistAsAi(name: String): BlockedArtist? = blockArtist(name, channelId = null)
+
     /** Removes one artist from the listener's own blocklist. */
     fun unblockArtist(artist: BlockedArtist) {
         AiMusicFilter.unblockArtist(artist)

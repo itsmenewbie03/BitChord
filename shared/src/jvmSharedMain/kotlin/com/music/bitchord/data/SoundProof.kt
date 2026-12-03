@@ -174,17 +174,27 @@ object SoundProof {
         SoundProofDirectory(json.decodeFromString<List<SoundProofArtist>>(text))
 
     /**
-     * The SoundProof id of an artist name as YouTube Music shows it.
+     * An artist name as SoundProof writes it.
      *
      * YouTube's auto-generated channels say "Artist - Topic"; that suffix is
-     * removed before the name is lowercased and its spaces become dashes.
+     * not part of the artist's name, so it is removed. Runs of whitespace are
+     * folded to one space for the same reason: the server derives its id from
+     * this name, and `Hype   Raker` must not become its own artist.
      */
-    fun artistId(raw: String): String? {
-        val withoutTopic = raw.trim().replace(TOPIC_SUFFIX, "").trim()
-        val display = withoutTopic.replace(WHITESPACE_RUN, " ")
-        if (display.isEmpty()) return null
-        return display.lowercase(Locale.ROOT).replace(' ', '-').takeIf { it.isNotEmpty() }
-    }
+    fun displayName(raw: String): String =
+        raw.trim()
+            .replace(TOPIC_SUFFIX, "")
+            .trim()
+            .replace(WHITESPACE_RUN, " ")
+
+    /**
+     * The SoundProof id of an artist name as YouTube Music shows it.
+     *
+     * The id is the lowercased [displayName] with its spaces replaced by
+     * dashes.
+     */
+    fun artistId(raw: String): String? =
+        displayName(raw).lowercase(Locale.ROOT).replace(' ', '-').takeIf { it.isNotEmpty() }
 
     /**
      * Splits a credit such as "A, B & C feat. D" into artist names.
