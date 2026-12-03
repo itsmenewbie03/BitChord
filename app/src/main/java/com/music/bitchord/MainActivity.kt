@@ -134,7 +134,6 @@ import com.music.bitchord.auth.SpotifyLoginScreen
 import com.music.bitchord.auth.WebSessionMode
 import com.music.bitchord.auth.YtMusicLoginScreen
 import com.music.bitchord.data.AppUpdateChecker
-import com.music.bitchord.data.AiMusicFilter
 import com.music.bitchord.data.SoundProofBlocklist
 import com.music.bitchord.data.LocalMediaRepository
 import com.music.bitchord.data.listentogether.JamInviteLink
@@ -162,6 +161,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import com.music.bitchord.data.model.durationMillis
 import com.music.bitchord.data.scrobbling.LastFM
+import com.music.bitchord.data.AiMusicFilter
 import com.music.bitchord.data.settings.AppSettings
 import com.music.bitchord.data.settings.BitPerfectMode
 import com.music.bitchord.ui.AddonBlockedAlert
@@ -280,6 +280,8 @@ import com.music.bitchord.ui.components.GlassNavBar
 import com.music.bitchord.ui.components.floatingtabbar.rememberFloatingTabBarScrollConnection
 import com.music.bitchord.ui.components.FrostedTopBar
 import com.music.bitchord.ui.components.LastfmLoginAlert
+import com.music.bitchord.ui.components.LocalAiMusicFilterState
+import com.music.bitchord.ui.components.LocalAiSlopBadges
 import com.music.bitchord.ui.components.LocalAppBackdrop
 import com.music.bitchord.ui.components.LocalLiquidGlassEnabled
 import com.music.bitchord.ui.components.backdrop.backdrops.LayerBackdrop
@@ -443,6 +445,8 @@ class MainActivity : AppCompatActivity() {
             val appFont by AppSettings.appFont.collectAsStateWithLifecycle()
             val highPerformance by AppSettings.highPerformanceMode.collectAsStateWithLifecycle()
             val liquidGlassEnabled by AppSettings.liquidGlass.collectAsStateWithLifecycle()
+            val aiSlopBadges by AppSettings.aiMusicFilterAggressive.collectAsStateWithLifecycle()
+            val aiFilterState by AiMusicFilter.state.collectAsStateWithLifecycle()
             val iosOverscrollFactory = rememberIosOverscrollFactory()
             val performanceRefreshRate by AppSettings.performanceRefreshRate.collectAsStateWithLifecycle()
             val composeView = LocalView.current
@@ -476,6 +480,8 @@ class MainActivity : AppCompatActivity() {
                     LocalOverscrollFactory provides iosOverscrollFactory,
                     LocalLiquidGlassEnabled provides liquidGlassEnabled,
                     LocalAppBackdrop provides appBackdrop,
+                    LocalAiSlopBadges provides aiSlopBadges,
+                    LocalAiMusicFilterState provides aiFilterState,
                 ) {
                 // The window's width, measured rather than asked for.
                 //
@@ -1681,20 +1687,12 @@ private fun BitChordApp(
      * remixes of the same song. Album, artist and playlist pages keep [play],
      * where the surrounding list *is* the thing the user asked for.
      */
-    val playRadio: (Song, QueueSource) -> Unit = radio@{ song, source ->
-        // A link, a search hit or any other single-row tap names one song on
-        // purpose, but it still came from a surface the filter governs. The
-        // radio tracks that follow are already filtered by YtMusicRepository;
-        // this is the seed those tracks would have been built around, and
-        // playing it anyway was the one hole left in the recommendation path.
-        if (AiMusicFilter.blocks(song)) {
-            Toast.makeText(
-                context,
-                context.getString(R.string.ai_filter_skipped, song.artist),
-                Toast.LENGTH_SHORT,
-            ).show()
-            return@radio
-        }
+    val playRadio: (Song, QueueSource) -> Unit = { song, source ->
+        // A blocked seed is still allowed to start the station. The playback
+        // service skips the seed itself the moment it becomes current, then
+        // lands on the clean tracks YtMusicRepository put behind it. Refusing
+        // the tap here used to leave a blocked single-row song unplayable
+        // rather than letting the queue behind it play.
         playRequestGeneration++
         activeRadioSeed = null
         scope.launch {
@@ -1722,15 +1720,7 @@ private fun BitChordApp(
      * destroy the queue already playing. Once ready, the whole old queue is
      * replaced in one Media3 operation.
      */
-    val startRadio: (Song) -> Unit = station@{ song ->
-        if (AiMusicFilter.blocks(song)) {
-            Toast.makeText(
-                context,
-                context.getString(R.string.ai_filter_skipped, song.artist),
-                Toast.LENGTH_SHORT,
-            ).show()
-            return@station
-        }
+    val startRadio: (Song) -> Unit = { song ->
         val originalController = controller
         if (originalController != null && !refusedByHost()) {
             val request = ++playRequestGeneration
