@@ -129,6 +129,12 @@ fun SongActionsMenu(
      */
     onMarkArtistAsAi: (() -> Unit)? = null,
     /**
+     * Marks this track's artist as human: clears the listener's own AI mark and
+     * votes the same verdict into SoundProof in the background. Null hides the
+     * row for the same reason as [onMarkArtistAsAi].
+     */
+    onMarkArtistAsHuman: (() -> Unit)? = null,
+    /**
      * Hides this track's artist from the surfaces the app chooses for the
      * listener — Home, radio, autoplay and recommendations. Null hides the row:
      * a local file has no YouTube artist behind it. See
@@ -398,6 +404,15 @@ fun SongActionsMenu(
             ActionRow(
                 icon = SfIcons.Warning,
                 label = stringResource(R.string.mark_artist_as_ai),
+                accent = palette.accent,
+                description = song.artist.takeIf { it.isNotBlank() },
+                onClick = it,
+            )
+        }
+        onMarkArtistAsHuman?.let {
+            ActionRow(
+                icon = SfIcons.Person,
+                label = stringResource(R.string.mark_artist_as_human),
                 accent = palette.accent,
                 description = song.artist.takeIf { it.isNotBlank() },
                 onClick = it,

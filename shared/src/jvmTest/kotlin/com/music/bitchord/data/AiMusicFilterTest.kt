@@ -160,6 +160,49 @@ class AiMusicFilterTest {
     }
 
     @Test
+    fun `a name-only mark hides a two-artist credit with no artist links`() {
+        AiMusicFilter.setUserBlocked(listOf(BlockedArtist("Zrock PH")))
+        val track = song("Zrock PH, imusicPH")
+
+        assertTrue(AiMusicFilter.blocks(track))
+    }
+
+    @Test
+    fun `a name-only mark badges a two-artist Recents row`() {
+        AiMusicFilter.setUserBlocked(listOf(BlockedArtist("Zrock PH")))
+        val track = item(
+            title = "Walang Yamang Sa Mundong Mas Hihigit",
+            subtitle = "Zrock PH, imusicPH • Song",
+        )
+
+        assertTrue(AiMusicFilter.blocks(track))
+    }
+
+    @Test
+    fun `clearing an AI mark leaves a channel block in place`() {
+        AiMusicFilter.setUserBlocked(
+            listOf(
+                BlockedArtist("Suno", "UC_SUNO"),
+                BlockedArtist("Ghostwriter"),
+            ),
+        )
+
+        assertTrue(AiMusicFilter.clearArtistAiMark("  ghostwriter "))
+
+        assertFalse(AiMusicFilter.blocks(song("Ghostwriter")))
+        assertTrue(AiMusicFilter.blocks(song("Something Else", artistId = "UC_SUNO")))
+        assertTrue(AiMusicFilter.state.value.userBlocked.none { it.channelId == null })
+    }
+
+    @Test
+    fun `clearing an absent AI mark reports no change`() {
+        AiMusicFilter.setUserBlocked(listOf(BlockedArtist("Suno", "UC_SUNO")))
+
+        assertFalse(AiMusicFilter.clearArtistAiMark("Suno"))
+        assertTrue(AiMusicFilter.blocks(song("Anything", artistId = "UC_SUNO")))
+    }
+
+    @Test
     fun `personal blocks apply while SoundProof is off`() {
         AiMusicFilter.setUserBlocked(listOf(BlockedArtist("Suno")))
         AiMusicFilter.setEnabled(false)

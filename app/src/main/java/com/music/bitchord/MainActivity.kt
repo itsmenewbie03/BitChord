@@ -4802,9 +4802,7 @@ private fun BitChordApp(
                 // never undoes the local mark.
                 onMarkArtistAsAi = if (song.localUri == null) {
                     {
-                        val artistName = song.artists.firstOrNull()
-                            ?.name?.trim()?.takeIf { it.isNotEmpty() }
-                            ?: SoundProof.splitCredit(song.artist).firstOrNull()?.trim().orEmpty()
+                        val artistName = song.menuArtistName()
                         songActions = null
                         if (artistName.isNotEmpty()) {
                             SoundProofBlocklist.markArtistAsAi(artistName)
@@ -4823,6 +4821,41 @@ private fun BitChordApp(
                                     SoundProofVoteResult.FAILED -> Toast.makeText(
                                         context,
                                         R.string.mark_artist_as_ai_vote_failed,
+                                        Toast.LENGTH_LONG,
+                                    ).show()
+                                    else -> Unit
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    null
+                },
+                // The way back from a mistaken AI mark: the local name-only
+                // mark is cleared first, while the human vote replaces the old
+                // one on SoundProof's side. A "Block this artist" entry with a
+                // channel id is left alone.
+                onMarkArtistAsHuman = if (song.localUri == null) {
+                    {
+                        val artistName = song.menuArtistName()
+                        songActions = null
+                        if (artistName.isNotEmpty()) {
+                            SoundProofBlocklist.clearArtistAiMark(artistName)
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.marked_artist_as_human_toast, artistName),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                            scope.launch {
+                                when (SoundProofVote.markHuman(artistName)) {
+                                    SoundProofVoteResult.VERIFIED -> Toast.makeText(
+                                        context,
+                                        R.string.mark_artist_as_human_verified,
+                                        Toast.LENGTH_LONG,
+                                    ).show()
+                                    SoundProofVoteResult.FAILED -> Toast.makeText(
+                                        context,
+                                        R.string.mark_artist_as_human_vote_failed,
                                         Toast.LENGTH_LONG,
                                     ).show()
                                     else -> Unit
@@ -6742,3 +6775,13 @@ private suspend fun LazyListState.scrollToTopEased() {
 
 /** Safely converts a nullable Float to non-null, defaulting to 0f for null. */
 private fun Float?.orZero(): Float = this ?: 0f
+
+/**
+ * The one artist a song menu's "Mark as AI"/"Mark as Human" actions speak about.
+ *
+ * A row with credited refs names them exactly; otherwise the first name in the
+ * credit line is used, because SoundProof votes on artists, not duo strings.
+ */
+private fun Song.menuArtistName(): String =
+    artists.firstOrNull()?.name?.trim()?.takeIf { it.isNotEmpty() }
+        ?: SoundProof.splitCredit(artist).firstOrNull()?.trim().orEmpty()

@@ -63,7 +63,9 @@ data class BlockedArtist(
  * removing YouTube's " - Topic" suffix. That comparison is exact, never a
  * substring: a block for `Suno` must not take `Sunofficial` with it. A credit
  * line is looked up whole first, then split, so one AI collaborator is enough
- * to hide a track.
+ * to hide a track. That split applies to the listener's own name-only marks
+ * too: a Recents row can say "Zrock PH, imusicPH" without carrying either
+ * artist's channel link.
  */
 object AiMusicFilter {
 
@@ -189,6 +191,26 @@ object AiMusicFilter {
     }
 
     /**
+     * Removes the listener's own AI mark for [name].
+     *
+     * A name-only entry is an AI mark: "Block this artist" stores a channel id
+     * whenever the row has one, while "Mark as AI" never does. An entry that
+     * carries a channel id is an explicit block of that exact page and stays.
+     * Returns true when an entry was removed, so the caller knows whether there
+     * is anything to persist.
+     */
+    fun clearArtistAiMark(name: String): Boolean {
+        val key = normalizedKey(name) ?: return false
+        val current = _state.value.userBlocked
+        val remaining = current.filterNot {
+            it.channelId.isNullOrBlank() && normalizedKey(it.name) == key
+        }
+        if (remaining.size == current.size) return false
+        setUserBlocked(remaining)
+        return true
+    }
+
+    /**
      * Whether [name] (and, when known, [channelId]) is blocked.
      *
      * A personal block with a channel id is decided by the id alone. Otherwise
@@ -210,7 +232,7 @@ object AiMusicFilter {
         if (!_state.value.active || song.localUri != null) return false
         if (isBlockedArtist(null, song.artistId)) return true
         if (song.artists.any { isBlockedArtist(it.name, it.browseId) }) return true
-        return isBlockedArtist(song.artist)
+        return isBlockedCredit(song.artist)
     }
 
     /** [songs] without the blocked ones; the same list when nothing is hidden. */
@@ -258,9 +280,25 @@ object AiMusicFilter {
     fun blocks(item: ShelfItem): Boolean {
         if (!_state.value.active) return false
         val channel = item.browseId?.takeIf { it.startsWith("UC") }
+        // An artist card's id is exact: the title is one page, not a credit.
         if (channel != null) return isBlockedArtist(item.title, channel)
         val artist = InnertubeParser.artistFromSubtitle(item.subtitle)
-        return isBlockedArtist(artist)
+        return isBlockedCredit(artist)
+    }
+
+    /**
+     * Whether any artist named in one credit line is blocked.
+     *
+     * A row that links its artists is checked one ref at a time; a Recents row
+     * usually carries no links at all, so the credit string is all there is.
+     * The whole line is tried first — a listener may have blocked the duo
+     * itself — then each part, because an AI mark is stored against the one
+     * artist whose menu was used.
+     */
+    private fun isBlockedCredit(credit: String?): Boolean {
+        if (credit.isNullOrBlank()) return false
+        if (isBlockedArtist(credit)) return true
+        return SoundProof.splitCredit(credit).any { isBlockedArtist(it) }
     }
 
     /**
