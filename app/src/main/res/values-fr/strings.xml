@@ -1099,7 +1099,11 @@
 
     <string name="content_preferences">Content Preferences</string>
     <string name="ai_music_filter">Filter AI-generated music</string>
-    <string name="ai_music_filter_subtitle">Hides artists voted AI in the SoundProof community database from Home, radio, autoplay and recommendations. Search, your library and your own playlists stay untouched.</string>
+    <string name="ai_music_filter_subtitle">Hides artists voted AI in the SoundProof community database from Home, radio, autoplay and recommendations. Playback skips blocked tracks everywhere; search and your library stay visible.</string>
+    <string name="ai_music_filter_aggressive">Mark AI tracks everywhere</string>
+    <string name="ai_music_filter_aggressive_subtitle">Adds an AI Slop badge to blocked tracks in search, albums, playlists, your library and history, so a skip is never a surprise.</string>
+    <string name="ai_filter_skip_limit">Skipped %1$d AI tracks in a row. Stopping here.</string>
+    <string name="ai_filter_no_clean_next">No clean track to play next. Stopping here.</string>
     <string name="ai_blocklist">SoundProof blocklist</string>
     <string name="ai_blocklist_summary">%1$d artists</string>
     <string name="ai_blocklist_not_downloaded">Not downloaded</string>
@@ -1119,7 +1123,6 @@
     <string name="unblock">Unblock</string>
     <string name="block_this_artist">Block this artist</string>
     <string name="blocked_artist_toast">%1$s blocked</string>
-    <string name="ai_filter_skipped">Skipped blocked artist: %1$s</string>
     <string name="hide_recents">Hide Recents</string>
     <string name="hide_home_videos">Hide videos from Home</string>
     <string name="hide_home_videos_subtitle">Shelves of only videos go too. Search, artists and playlists still show them</string>
